@@ -253,4 +253,106 @@ type=image
 background=/usr/share/nuros/duvar-aurora.jpg
 E
 echo '%wheel ALL=(ALL:ALL) NOPASSWD: ALL' > $A/etc/sudoers.d/g_wheel
-cat > $A/etc/systemd/system/nur-live-user.service
+cat > $A/etc/systemd/system/nur-live-user.service <<'E'
+[Unit]
+Description=NurOS canli kullanici ve diller
+Before=display-manager.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/nur-live-user
+
+[Install]
+WantedBy=multi-user.target
+E
+ln -sf /etc/systemd/system/nur-live-user.service $A/etc/systemd/system/multi-user.target.wants/nur-live-user.service
+ln -sf /usr/lib/systemd/system/sddm.service $A/etc/systemd/system/display-manager.service
+ln -sf /usr/lib/systemd/system/NetworkManager.service $A/etc/systemd/system/multi-user.target.wants/NetworkManager.service
+# releng'in kendi ağ servisleri NetworkManager ile çakışmasın
+find $A/etc/systemd -name 'systemd-networkd*' -o -name 'systemd-resolved*' -o -name 'iwd*' | xargs -r rm -rf
+
+# ---------- Paketler ----------
+cat >> $P/packages.x86_64 <<'E'
+
+plasma-desktop
+plasma-workspace
+plasma-nm
+plasma-pa
+powerdevil
+bluedevil
+kscreen
+systemsettings
+kwin
+kde-gtk-config
+breeze-gtk
+xdg-desktop-portal-kde
+sddm
+konsole
+dolphin
+ark
+spectacle
+kdialog
+qt6-wayland
+xorg-xwayland
+mesa
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+networkmanager
+wpa_supplicant
+noto-fonts
+noto-fonts-cjk
+noto-fonts-emoji
+ttf-dejavu
+python-pyqt6
+python-pyqt6-webengine
+sudo
+rsync
+gptfdisk
+dosfstools
+e2fsprogs
+grub
+efibootmgr
+E
+
+# ---------- ISO adı, izinler, açılış menüsü ----------
+sed -i 's/^iso_name=.*/iso_name="nuros"/; s/^iso_label=.*/iso_label="NUROS"/; s/^iso_publisher=.*/iso_publisher="NurOS"/; s/^iso_application=.*/iso_application="NurOS Live"/' $P/profiledef.sh
+cat >> $P/profiledef.sh <<'E'
+
+file_permissions+=(
+  ["/usr/local/bin/nur-island"]="0:0:755"
+  ["/usr/local/bin/nur-tema"]="0:0:755"
+  ["/usr/local/bin/nur-ui-kur"]="0:0:755"
+  ["/usr/local/bin/nur-tarayici"]="0:0:755"
+  ["/usr/local/bin/nur-kur"]="0:0:755"
+  ["/usr/local/bin/nur-android-kur"]="0:0:755"
+  ["/usr/local/bin/nur-live-user"]="0:0:755"
+  ["/etc/skel/Desktop/nur-kur.desktop"]="0:0:755"
+  ["/etc/sudoers.d/g_wheel"]="0:0:440"
+)
+E
+find $P/syslinux $P/grub $P/efiboot -type f 2>/dev/null | while read -r f; do
+  case "$f" in
+    *.png)
+      python3 - "$f" "$W" <<'PYS'
+import sys
+sys.path.insert(0, sys.argv[2])
+import gfx
+from PIL import Image
+w, h = Image.open(sys.argv[1]).size
+gfx.duvar_logolu(gfx.TEMALAR[0], w, h).save(sys.argv[1])
+PYS
+      ;;
+    *) sed -i 's/Arch Linux install medium/NurOS Live/g; s/Arch Linux/NurOS/g' "$f" 2>/dev/null || true ;;
+  esac
+done
+
+# ---------- Derle ----------
+mkarchiso -v -w /tmp/arch-work -o "$W/out" $P
+ISO=$(find "$W/out" -name '*.iso' | head -1)
+[ -n "$ISO" ] || { echo "HATA: ISO bulunamadı"; ls -R "$W/out" | head; exit 1; }
+cp "$ISO" "$W/NurOS.iso"
+echo "Hazır: $W/NurOS.iso"
