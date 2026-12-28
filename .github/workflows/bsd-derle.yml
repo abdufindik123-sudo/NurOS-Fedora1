@@ -1,0 +1,74 @@
+name: NurOS BSD ISO
+on: workflow_dispatch
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Araçlar
+        run: sudo apt-get update && sudo apt-get install -y xorriso
+      - name: FreeBSD kurulum ISO'sunu indir
+        run: |
+          set -e
+          for s in 15.2 15.1 15.0 14.5 14.4 14.3; do
+            for u in "https://download.freebsd.org/releases/ISO-IMAGES/$s/FreeBSD-$s-RELEASE-amd64-disc1.iso" "https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/$s/FreeBSD-$s-RELEASE-amd64-disc1.iso"; do
+              if curl -fsIL "$u" >/dev/null 2>&1; then
+                echo "FreeBSD sürümü: $s"
+                curl -fL --retry 3 -o disc1.iso "$u"
+                break 2
+              fi
+            done
+          done
+          test -s disc1.iso
+          ls -la disc1.iso
+      - name: NurOS kurulum dosyasını ISO'ya ekle
+        run: |
+          set -e
+          KUR_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/nuros-bsd-kur.sh"
+          cat > installerconfig <<'E'
+          # --- NurOS otomatik kurulum ---
+          echo ""
+          echo "=================================================="
+          echo "   NurOS KURULUMU"
+          echo "   Bu bilgisayardaki DISKTEKI HER SEY SILINECEK."
+          echo "   Internet (kablo) gerekir; 3-5 GB indirilecek."
+          echo "=================================================="
+          printf "Devam icin EVET yaz ve Enter'a bas: "
+          read -r NUR_ONAY < /dev/console
+          if [ "$NUR_ONAY" != "EVET" ]; then
+            echo "Iptal edildi. ISO'yu cikar ve bilgisayari yeniden baslat."
+            exit 1
+          fi
+
+          PARTITIONS=DEFAULT
+          DISTRIBUTIONS="kernel.txz base.txz"
+
+          #!/bin/sh
+          export ASSUME_ALWAYS_YES=yes
+          printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+          sysrc ifconfig_DEFAULT=DHCP
+          certctl rehash 2>/dev/null
+          i=0
+          until fetch -qo /root/nuros-bsd-kur.sh "@KUR_URL@" || SSL_NO_VERIFY_PEER=1 fetch -qo /root/nuros-bsd-kur.sh "@KUR_URL@"; do
+            i=$((i + 1)); [ "$i" -ge 20 ] && break; sleep 3
+          done
+          if [ -s /root/nuros-bsd-kur.sh ]; then
+            sh /root/nuros-bsd-kur.sh
+          else
+            echo "NurOS betigi indirilemedi. Kurulumdan sonra su komutu calistir:"
+            echo "fetch -o - @KUR_URL@ | sh"
+          fi
+          E
+          sed -i "s#@KUR_URL@#${KUR_URL}#g" installerconfig
+          cat installerconfig
+          xorriso -osirrox on -indev disc1.iso -extract /etc/rc.conf rc.conf.orig || : > rc.conf.orig
+          cp rc.conf.orig rc.conf.new
+          printf '\nifconfig_DEFAULT="DHCP"\n' >> rc.conf.new
+          xorriso -indev disc1.iso -outdev NurOS-BSD.iso -boot_image any replay \
+            -map installerconfig /etc/installerconfig -map rc.conf.new /etc/rc.conf -commit
+          ls -la NurOS-BSD.iso
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NurOS-BSD-iso
+          path: NurOS-BSD.iso
+          if-no-files-found: error
+          compression-level: 0
